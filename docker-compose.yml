@@ -1,0 +1,152 @@
+version: "3.8"
+
+networks:
+  ai-net:
+    driver: bridge
+
+volumes:
+  ollama_data:
+  qdrant_data:
+  qdrant_snapshots:
+  postgres_data:
+  langfuse_data:
+  prometheus_data:
+
+services:
+  # ============================================================================
+  # LLM Engine: Ollama
+  # ============================================================================
+  ollama:
+    image: ollama/ollama:latest
+    container_name: local-ai-ollama
+    restart: unless-stopped
+    networks:
+      - ai-net
+    volumes:
+      - ollama_data:/root/.ollama
+    environment:
+      - OLLAMA_KEEP_ALIVE=24h
+      - OLLAMA_NUM_PARALLEL=4
+      - OLLAMA_FLASH_ATTENTION=1
+    ports:
+      - "127.0.0.1:11434:11434"
+    healthcheck:
+      test: ["CMD-SHELL", "ollama list || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    # Uncomment for NVIDIA GPU passthrough:
+    # deploy:
+    #   resources:
+    #     reservations:
+    #       devices:
+    #         - driver: nvidia
+    #           count: all
+    #           capabilities: [gpu]
+
+  # ============================================================================
+  # Vector Database: Qdrant
+  # ============================================================================
+  qdrant:
+    image: qdrant/qdrant:v1.12.1
+    container_name: local-ai-qdrant
+    restart: unless-stopped
+    networks:
+      - ai-net
+    ports:
+      - "127.0.0.1:6333:6333"
+      - "127.0.0.1:6334:6334"
+    volumes:
+      - qdrant_data:/qdrant/storage
+      - qdrant_snapshots:/qdrant/snapshots
+    environment:
+      - QDRANT__TELEMETRY_DISABLED=true
+      - QDRANT__SERVICE__MAX_REQUEST_SIZE_MB=64
+      - QDRANT__STORAGE__PERFORMANCE__MAX_SEARCH_THREADS=4
+    healthcheck:
+      test: ["CMD-SHELL", "curl -f http://localhost:6333/healthz || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
+
+  # ============================================================================
+  # Observability Database: PostgreSQL (for Langfuse)
+  # ============================================================================
+  postgres:
+    image: postgres:16-alpine
+    container_name: local-ai-postgres
+    restart: unless-stopped
+    networks:
+      - ai-net
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    environment:
+      - POSTGRES_USER=${POSTGRES_USER:-postgres}
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-postgres_secure_pass}
+      - POSTGRES_DB=${POSTGRES_DB:-langfuse}
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  # ============================================================================
+  # LLM Tracing & Evaluation: Langfuse Server
+  # ============================================================================
+  langfuse-server:
+    image: langfuse/langfuse:2
+    container_name: local-ai-langfuse
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - ai-net
+    ports:
+      - "127.0.0.1:3000:3000"
+    environment:
+      - NODE_ENV=production
+      - DATABASE_URL=postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres_secure_pass}@postgres:5432/${POSTGRES_DB:-langfuse}
+      - NEXTAUTH_URL=http://localhost:3000
+      - NEXTAUTH_SECRET=${NEXTAUTH_SECRET:-changeme_min_32_characters_secret_key!}
+      - SALT=${SALT:-changeme_salt_key_16_chars}
+      - TELEMETRY_ENABLED=false
+
+  # ============================================================================
+  # Reverse Proxy & Edge Gateway: Nginx
+  # ============================================================================
+  nginx:
+    image: nginx:alpine
+    container_name: local-ai-gateway
+    restart: unless-stopped
+    networks:
+      - ai-net
+    ports:
+      - "8080:80"
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+    depends_on:
+      - ollama
+      - qdrant
+      - langfuse-server
+
+  # ============================================================================
+  # Metrics Scraper: Prometheus
+  # ============================================================================
+  prometheus:
+    image: prom/prometheus:v2.53.0
+    container_name: local-ai-prometheus
+    restart: unless-stopped
+    networks:
+      - ai-net
+    ports:
+      - "127.0.0.1:9090:9090"
+    volumes:
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus_data:/prometheus
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--storage.tsdb.path=/prometheus"
+      - "--storage.tsdb.retention.time=15d"

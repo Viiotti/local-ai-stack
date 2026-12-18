@@ -2,6 +2,8 @@
 
 > **Self-Hosted AI Infrastructure:** Local LLM inference, vector retrieval (Qdrant), observability (Langfuse), edge routing (Nginx), and automated capacity planning. Zero third-party API dependencies.
 
+Practical, runnable synthetic demos: [Practical uses](https://github.com/Viiotti#-practical-uses-run-locally).
+
 [![Docker Compose](https://img.shields.io/badge/Docker%20Compose-v2.20+-2496ED?style=flat-square&logo=docker&logoColor=white)]()
 [![Qdrant](https://img.shields.io/badge/Qdrant-v1.12-DC244C?style=flat-square&logo=qdrant&logoColor=white)]()
 [![Ollama](https://img.shields.io/badge/Ollama-Latest-000000?style=flat-square&logo=ollama&logoColor=white)]()
